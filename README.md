@@ -1,9 +1,9 @@
 # Flow-matching robot policy from scratch
 
 A π0-style flow-matching action policy, written from scratch in NumPy (own MLP, backprop, Adam, sampler).
-A C++ port (std, maybe Eigen, no ML libraries) comes in M3. Evaluated on PushT (`gym-pusht` +
-`lerobot/pusht_keypoints`) against LeRobot's diffusion policy, then deployed on a real arm.
-PyTorch is used only for gradient checks.
+Then ported to C++17 (std only, no ML libraries) for fast CPU inference. Evaluated on PushT (`gym-pusht` +
+`lerobot/pusht_keypoints`) against LeRobot's diffusion policy; next on a Raspberry Pi 5, then a real arm.
+PyTorch is used only for gradient checks and to run the LeRobot baseline, never in our model.
 
 ![FiLM policy on PushT](docs/media/m2_film_noise4_late.gif)
 
@@ -16,7 +16,7 @@ PyTorch is used only for gradient checks.
 | M0 | Setup: repo, env, inspect PushT env and dataset | done |
 | M1 | 2D flow-matching toy in NumPy (own MLP, backprop, Adam) | done |
 | M2 | Flow-matching policy on PushT keypoints (NumPy), compared with LeRobot's diffusion policy | done: 69.2 % vs LeRobot 74.7 % on the same seeds |
-| M3 | C++ port (std, maybe Eigen, no ML libraries) | inference done: matches NumPy, 2.4 ms per decision on 1 laptop core; Pi 5 next |
+| M3 | C++ port (C++17, std only, no ML libraries) | inference done: matches NumPy, 2.4 ms per decision on 1 laptop core; Pi 5 next |
 | M4 | Vision: policy from images | |
 | M5 | Real robot arm | |
 | M6 | Ship: write-up, demo, release | |
@@ -92,8 +92,9 @@ env, same eval code, same 500 test seeds (200000-200499).**
 
 ![training curves, all FiLM runs](docs/media/m2_runs_all.png)
 
-## M3: C++ port (in progress)
-Inference port of the FiLM policy, C++17, std only. Weight format: `cpp/weights/FORMAT.md` (weights stored (in, out)).
+## M3: C++ port (inference done; Pi 5 benchmark next)
+Inference port of the FiLM policy, C++17, std only (`cpp/`: `fpbin` loader, `tensor` matmul/Linear/SiLU, `film`
+block, `policy` net + Euler sampler; tools `test_vectors`, `policy_server`, `bench`). Weight format: `cpp/weights/FORMAT.md` (weights stored (in, out)).
 
 - Matches NumPy on every intermediate (`test_vectors`, allclose atol 1e-5 + rtol 1e-5): velocity max abs error
   1.5e-5, final actions 7.6e-5 px. Mutation tests (wrong SiLU sign, `scale` instead of `1 + scale`, reversed time grid)
@@ -110,6 +111,10 @@ Inference port of the FiLM policy, C++17, std only. Weight format: `cpp/weights/
 | 10 | 70.0 % | 8.81 ms | 2.41 ms |
 
 One Euler step predicts the average of the demonstrated modes, which pushes nowhere useful; 5-10 steps are needed.
+5 steps is the sweet spot (63.8 % at 1.3 ms). Idea for later: distillation or reflow so 1-2 steps work
+(target 60 %+ at ~0.3 ms).
+
+Next: the same native build, `test_vectors` and `bench` on a Raspberry Pi 5, then the closed-loop eval there.
 The weights file (`cpp/weights/film_g.bin`, 9.6 MB) is not in git. It is on the Hugging Face Hub
 ([`Kimaa6/flowpolicy-pusht-film`](https://huggingface.co/Kimaa6/flowpolicy-pusht-film), private for now):
 ```bash
@@ -136,12 +141,17 @@ PYTHONPATH=python python python/scripts/m3_check_loader.py    # C++ loader vs Nu
 
 ## Layout
 ```
-python/flowmatch/   NumPy code: mlp.py, film.py, adam.py, flow.py (M1), policy.py, data.py, eval_pusht.py
-python/scripts/     m0_inspect, m1_toy2d, m2_inspect, m2_data_check, m2_train, m2_eval, m2_offline_eval, m2_plot_runs
-python/tests/       gradient checks vs torch and finite differences, data pipeline tests
-cpp/                C++ port (M3)
+python/flowmatch/   NumPy code: mlp.py, film.py, adam.py, flow.py (M1), policy.py, data.py, eval_pusht.py,
+                    fpbin.py (weights format for C++)
+python/scripts/     m0_inspect, m1_toy2d, m2_inspect, m2_data_check, m2_train, m2_eval, m2_offline_eval, m2_plot_runs,
+                    lerobot_baseline_eval, speed_benchmark, bts_gifs, m3_export, m3_check_loader, m3_eval_cpp,
+                    m3_seed_noise_evals
+python/tests/       gradient checks vs torch and finite differences, data pipeline, policy and FiLM tests
+cpp/                C++ port (M3): include/, src/, tools/ (policy_server, bench), tests/ (test_vectors + vectors.bin),
+                    weights/ (FORMAT.md, film_g.json; film_g.bin from the HF Hub)
 notebooks/          Colab/Kaggle notebooks
 docs/PROGRESS.md    one line per session; docs/BASELINES.md: published numbers with sources
+docs/media/bts/     behind-the-scenes GIFs of failures (the 8 % run, near misses)
 ```
 
 ## Setup and commands
